@@ -79,9 +79,10 @@ class FrankelResult:
             The reconstructed map.
 
         """
-        num_thetaz_bins: int = thetaz_mesh.shape[1]
+        domegaz = np.mean(np.diff(omegaz_mesh, axis=0))
+        dthetaz = np.mean(np.diff(thetaz_mesh, axis=1))
         phase = thetaz_mesh - omegaz_mesh * self.t - self.thetaz0
-        background = self.background(omegaz_mesh) / num_thetaz_bins
+        background = domegaz * dthetaz * self.background(omegaz_mesh) / (2.0 * np.pi)
         background[np.isnan(background)] = 0.0
         result: onp.Array2D[np.float64] = background * (1.0 + self.amplitude * np.cos(phase))
         return result
@@ -149,7 +150,9 @@ def compute_frankel_parameters(
     marginal_density, _ = np.histogram(
         omegaz,
         bins=omegaz_bins,
+        density=False,
     )
+    marginal_density = np.divide(marginal_density, np.diff(omegaz_bins))
     smoothed_density = ndimage.gaussian_filter1d(marginal_density, sigma=1)
 
     bg_interp: BackgroundInterpolator = interpolate.PchipInterpolator(omegaz_centres, smoothed_density, extrapolate=False)  # pyright: ignore[reportAssignmentType]
