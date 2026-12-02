@@ -8,8 +8,8 @@ from typing import TYPE_CHECKING
 import numpy as np
 from matplotlib import colors as mplcolors
 from matplotlib import pyplot as plt
-from phasmock.component import AlinderComponent
-from phasmock.recipe import MockRecipe
+from phasmock.models import Alinder, ZVz
+from phasmock.recipe import ModelRecipe
 from rich import print as rich_print
 from scipy import ndimage
 
@@ -64,16 +64,30 @@ def generate_mock() -> tuple[
 
     """
     path = Path(__file__).parent / "../recipes/smoke_recipe.yaml"
-    smoke_recipe = MockRecipe.from_yaml(path)
+    smoke_recipe = ModelRecipe.from_yaml(path)
     particles = smoke_recipe.generate()
-    z_samples = particles.x
-    vz_samples = particles.y
+    assert isinstance(particles.points, ZVz)
+    z_samples = particles.points.z
+    vz_samples = particles.points.vz
+    model = smoke_recipe.model
+    assert isinstance(model, Alinder)
+    assert model.point_type == ZVz
+
+    num_x_bins: int = 100
+    num_y_bins: int = 100
+    x_edges = np.linspace(-1.2, 1.2, num_x_bins + 1)
+    y_edges = np.linspace(-60.0, 60.0, num_y_bins + 1)
+    x_centres = 0.5 * (x_edges[:-1] + x_edges[1:])
+    y_centres = 0.5 * (y_edges[:-1] + y_edges[1:])
+
+    x_mesh, y_mesh = np.meshgrid(x_centres, y_centres)
 
     scale_factor = estimate_scale_factor(z_samples, vz_samples)
-    r_mesh = np.hypot(smoke_recipe.x_mesh, smoke_recipe.y_mesh / scale_factor)
-    phi_mesh = np.arctan2(smoke_recipe.y_mesh / scale_factor, smoke_recipe.x_mesh)
+    r_samples = np.hypot(z_samples, vz_samples / scale_factor)
+    r_mesh = np.hypot(x_mesh, y_mesh / scale_factor)
+    phi_mesh = np.arctan2(y_mesh / scale_factor, x_mesh)
 
-    density, _, _ = np.histogram2d(vz_samples, z_samples, bins=(smoke_recipe.y_edges, smoke_recipe.x_edges))
+    density, _, _ = np.histogram2d(vz_samples, z_samples, bins=(y_edges, x_edges))
     smooth_density = ndimage.gaussian_filter(density, sigma=2)
     smooth_bg = ndimage.gaussian_filter(density, sigma=4)
     contrast = np.zeros_like(density)
@@ -83,17 +97,9 @@ def generate_mock() -> tuple[
 
     # Find the radius which encompasses 95% of stars
 
-    upper: float = 1e-5
-    max_trials: int = 100
-    fraction: float = 0.0
-    for _ in range(max_trials):
-        mask = r_mesh <= upper
-        fraction = np.sum(density[mask]) / np.sum(density)
-        if fraction >= 0.99:
-            break
-        upper *= 2.0
+    upper = np.percentile(r_samples, 99)
 
-    return (contrast, r_mesh, phi_mesh, smoke_recipe.x_mesh, smoke_recipe.y_mesh, z_samples, vz_samples, upper, scale_factor)
+    return (contrast, r_mesh, phi_mesh, x_mesh, y_mesh, z_samples, vz_samples, upper, scale_factor)
 
 
 def main() -> None:
@@ -118,14 +124,6 @@ def main() -> None:
     res = detect_ttg_phase_spiral(coeffs)
     rich_print(f"m=1 strength = {res.strength:.4f}, m=2 strength = {res.strength_m2:.4f}")
     rich_print(f"orientation = {np.rad2deg(res.orientation)} deg")
-    recipe = MockRecipe.from_yaml(Path(__file__).parent / "../recipes/smoke_recipe.yaml")
-    for component in recipe.model.signal:
-        if isinstance(component, AlinderComponent):
-            model_phase = component.winding * component.model_phase(r_test=0.5)
-            model_orientation = (model_phase + np.pi) % (2 * np.pi) - np.pi
-            phase_difference = (res.orientation - model_orientation + np.pi) % (2 * np.pi) - np.pi
-            rich_print(f"Alinder orientation at 500 pc = {np.rad2deg(model_orientation):.2f} deg")
-            rich_print(f"Measured - model orientation = {np.rad2deg(phase_difference):.2f} deg")
 
     recons = coeffs.reconstruct(r_mesh, phi_mesh)
     amps = res.amps
@@ -148,7 +146,7 @@ def main() -> None:
     ]
 
     norm = mplcolors.LogNorm()
-    fig = plt.figure()
+    fig = plt.figure(figsize=(12, 8))
     _ = fig.suptitle("\n".join(title_text))
     axes = fig.add_subplot(221)
     recons_axes = fig.add_subplot(223)
@@ -177,7 +175,8 @@ def main() -> None:
     _ = phase_axes.scatter(r_centres[~res.fit_mask], phase[~res.fit_mask], marker="x", color="tab:blue")
     _ = phase_axes.legend()
 
-    plt.show()
+    fig.tight_layout()
+    fig.savefig("out.png")
     plt.close()
 
 

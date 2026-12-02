@@ -1,31 +1,29 @@
 format: phasmix
-version: 1
-sampler: grid-jitter-v1
+version: 2
+sampler: grid-jitter-v2
 grid:
-  x:
+  first_edges:
     min: -1.2
     max: 1.2
     bins: 100
-  y:
+  second_edges:
     min: -60.0
     max: 60.0
     bins: 100
-background:
-- type: gaussian-v1
+model:
+  type: alinder-z-vz
   parameters:
-    x_scale: 1
-    y_scale: 40.0
-    amplitude: 1
-    variance: 0.25
-signal:
-- type: alinder-v1
-  parameters:
-    alpha: 0.5
-    b: 0.05
-    c: 0.002
-    theta0: -1.5707963267948966
-    scale_factor: 40.0
-    rho: 0.09
+    scale_factor: 50.0
+    background:
+      - weight: 1.0
+        sigma_z: 0.5
+        sigma_vz: 25.0
+    spiral:
+      - alpha: 0.3
+        b: 0.05
+        c: 0.01
+        theta0: 0.0
+        rho: 0.0
 sampling:
   count: 100000
   seed: 354310
