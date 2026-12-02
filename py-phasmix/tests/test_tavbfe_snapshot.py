@@ -5,9 +5,9 @@ from __future__ import annotations
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-import numpy as np
 import pytest
-from phasmock.recipe import MockRecipe
+from phasmock.coordinates import ActionAngle
+from phasmock.recipe import ModelRecipe
 
 from phasmix.fit.tavangar_bfe import compute_bfe_coeffs
 
@@ -24,13 +24,16 @@ max_radial_mode: Final[int] = 3
 @pytest.mark.parametrize("alpha", [0, 1])
 def test_tavbfe_snapshot(ndarrays_regression: NDArraysRegressionFixture, alpha: Literal[0, 1]) -> None:
     """Compare BFE coefficients and mode strengths against a baseline for each alpha."""
-    recipe = MockRecipe.from_yaml(Path(__file__).parent.parent / "recipes/tavbfe_recipe.yaml")
+    recipe = ModelRecipe.from_yaml(Path(__file__).parent.parent / "recipes/tavbfe_recipe.yaml")
     particles = recipe.generate()
-    actions = np.square(particles.x) + np.square(particles.y)
-    angles = np.arctan2(particles.y, particles.x)
+    assert isinstance(particles.points, ActionAngle)
 
     coeffs = compute_bfe_coeffs(
-        actions, angles, max_radial_mode=max_radial_mode, max_azimuthal_mode=max_azimuthal_mode, alpha=alpha
+        particles.points.jz,
+        particles.points.thetaz,
+        max_radial_mode=max_radial_mode,
+        max_azimuthal_mode=max_azimuthal_mode,
+        alpha=alpha,
     )
 
     ndarrays_regression.check(
