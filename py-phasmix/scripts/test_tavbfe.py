@@ -8,18 +8,17 @@ from typing import TYPE_CHECKING
 import numpy as np
 from matplotlib import colors as mplcolors
 from matplotlib import pyplot as plt
-from phasmock.component import AlinderComponent, GaussianComponent
-from phasmock.mock import MockModel, MockParticles
+from phasmock.backgrounds import ExponentialAction
+from phasmock.coordinates import ActionAngle
+from phasmock.models import Alinder, AlinderSpiral, ParticleCatalogue
 from rich.console import Console
 from rich.logging import RichHandler
-from scipy import special
 
 from phasmix.fit.tavangar_bfe import compute_orthogonal_bfe_coefficients, compute_tavbfe_coefficients
 
 if TYPE_CHECKING:
     from typing import Final
 
-    from optype import numpy as onp
 
 FORMAT: Final[str] = "%(message)s"
 log: Final[logging.Logger] = logging.getLogger(__name__)
@@ -41,45 +40,35 @@ def setup_logging() -> None:
     logging.getLogger("PIL").setLevel(logging.WARNING)
 
 
-def _generate_mock() -> tuple[MockParticles, onp.Array1D[np.float64], onp.Array1D[np.float64]]:
-    signal1 = AlinderComponent(
-        alpha=0.5,
-        b=0.2,
-        c=0.0,
-        theta0=np.pi / 2,
-        scale_factor=1.0,
-        rho=0.09,
-        winding=-1,
+def _generate_mock() -> ParticleCatalogue[ActionAngle]:
+    action = Alinder.action_angle(
+        spiral=AlinderSpiral(alpha=0.8, b=0.25, c=0.0, theta0=0.4, rho=0.3),
+        background=ExponentialAction(scale=4.0),
     )
-    background_comp = GaussianComponent(x_scale=1, y_scale=1.0, amplitude=1, variance=1.0)
-
-    mock_model = MockModel(
-        (signal1,),
-        (background_comp,),
-    )
-
-    num_x_bins = 100
-    num_y_bins = 100
-    x_edges = np.linspace(-2.0, 2.0, num_x_bins + 1)
-    y_edges = np.linspace(-2.0, 2.0, num_y_bins + 1)
-
     num_particles: int = 250_000
-    log.info("Sampling %d particles...", num_particles)
-    return (mock_model.mock_particles(num_particles, x_edges, y_edges), x_edges, y_edges)
+    return action.sample(num_particles)
 
 
 def main() -> None:
-    particles, x_edges, y_edges = _generate_mock()
+    particles = _generate_mock()
 
-    density = particles.density
+    jz = particles.points.jz
+    thetaz = particles.points.thetaz
+
+    cart_particles = particles.transform(ActionAngle.to_cartesian)
+    points = cart_particles.points
+
+    num_x_bins: int = 100
+    num_y_bins: int = 100
+    x_edges = np.linspace(-4.0, 4.0, num_x_bins + 1)
+    y_edges = np.linspace(-4.0, 4.0, num_y_bins + 1)
+
+    density, _, _ = np.histogram2d(points.yz, points.xz, bins=(y_edges, x_edges))
 
     x_centres = 0.5 * (x_edges[:-1] + x_edges[1:])
     y_centres = 0.5 * (y_edges[:-1] + y_edges[1:])
 
     x_mesh, y_mesh = np.meshgrid(x_centres, y_centres)
-
-    jz = np.square(np.hypot(particles.x, particles.y))
-    thetaz = np.arctan2(particles.y, particles.x)
 
     orth_coeffs = compute_orthogonal_bfe_coefficients(jz, thetaz)
     orth_reconstructed = orth_coeffs.reconstruct_cartesian(x_mesh, y_mesh, number_counts=True)
