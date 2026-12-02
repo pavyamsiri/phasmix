@@ -557,7 +557,7 @@ dev = [
 [[package]]
 name = "phasmix-mock"
 version = "1.0.0"
-source = { git = "https://github.com/pavyamsiri/phasmix-mock.git#e78fe985cd283dc99520cea589cb7a763a017068" }
+source = { git = "https://github.com/pavyamsiri/phasmix-mock.git#15918bcf6bf5a79b2252adcdc9788adbd6ce7095" }
 dependencies = [
     { name = "numpy" },
     { name = "optype", extra = ["numpy"] },

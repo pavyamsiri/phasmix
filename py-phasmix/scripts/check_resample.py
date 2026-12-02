@@ -9,8 +9,7 @@ from typing import TYPE_CHECKING
 
 import numpy as np
 from matplotlib import pyplot as plt
-from phasmock.component import AlinderComponent, GaussianComponent
-from phasmock.mock import MockModel
+from phasmock.models import Alinder, AlinderSpiral, GaussianComponent, GaussianMixture, ZVz
 from rich.console import Console
 from rich.logging import RichHandler
 
@@ -53,26 +52,24 @@ def setup_logging() -> Iterable[logging.Handler]:
     return handlers
 
 
-def create_model() -> tuple[AlinderComponent, MockModel]:
-    signal1 = AlinderComponent(
+def create_model() -> tuple[tuple[AlinderSpiral, float], Alinder[ZVz]]:
+    scale_factor: float = 40.0
+    spiral = AlinderSpiral(
         alpha=0.5,
         b=0.05,
         c=0.002,
         theta0=-np.pi / 2,
-        scale_factor=40.00,
         rho=0.09,
         winding=1,
     )
-    background_comp = GaussianComponent(x_scale=1, y_scale=40.0, amplitude=1, variance=0.25)
+    background = GaussianMixture(components=(GaussianComponent(sigma_z=0.25, sigma_vz=10.0, weight=1),))
 
-    mock_model = MockModel(
-        (signal1,),
-        (background_comp,),
-    )
-    return (signal1, mock_model)
+    model = Alinder.zvz(spiral=spiral, background=background, scale_factor=scale_factor)
+
+    return ((spiral, scale_factor), model)
 
 
-def generate_mock(mock_model: MockModel, seed: np.uint64) -> FitInput:
+def generate_mock(model: Alinder[ZVz], seed: np.uint64) -> FitInput:
     num_x_bins: int = 100
     num_y_bins: int = 120
     x_edges = np.linspace(-1.0, 1.0, num_x_bins + 1)
@@ -83,9 +80,9 @@ def generate_mock(mock_model: MockModel, seed: np.uint64) -> FitInput:
     x_mesh, y_mesh = np.meshgrid(x_centres, y_centres)
 
     num_particles: int = 100_000
-    particles = mock_model.mock_particles(num_particles, x_edges, y_edges, rng=seed)
-    z_samples = particles.x
-    vz_samples = particles.y
+    particles = model.sample(num_particles, rng=int(seed))
+    z_samples = particles.points.z
+    vz_samples = particles.points.vz
 
     density, _, _ = np.histogram2d(z_samples, vz_samples, bins=(x_edges, y_edges))
     density = density.T
@@ -114,10 +111,9 @@ def wrap_angle(angle_deg: onp.Array1D[np.float64]) -> onp.Array1D[np.float64]:
 
 
 def main() -> None:
-    signal1, model = create_model()
+    (signal1, true_scale), model = create_model()
     true_alpha = signal1.alpha
     true_phase_deg = wrap_angle(np.rad2deg(signal1.model_phase()))
-    true_scale = signal1.scale_factor
     log.info("True alpha = %f", true_alpha)
     log.info("True phase = %f deg", true_phase_deg)
     log.info("True scale = %f km/s/kpc", true_scale)
