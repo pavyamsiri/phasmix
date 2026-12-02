@@ -10,6 +10,16 @@ import numpy as np
 from matplotlib import cm
 from matplotlib import colors as mplcolors
 from matplotlib import pyplot as plt
+from phasmock.backgrounds import ExponentialAction
+from phasmock.models import (
+    ActionAngle,
+    ActionAngleTransforms,
+    Frankel,
+    FrequencyAngle,
+    FrequencyRelation,
+    ParticleCatalogue,
+    PowerLawRelation,
+)
 from rich.console import Console
 from rich.logging import RichHandler
 
@@ -41,14 +51,23 @@ def setup_logging() -> None:
     logging.getLogger("PIL").setLevel(logging.WARNING)
 
 
+def _generate_mock() -> tuple[ParticleCatalogue[ActionAngle], ActionAngleTransforms]:
+    relation = PowerLawRelation()
+    model = Frankel(amplitude=0.43, time=0.5, offset=0.3, background=ExponentialAction(scale=3.0), relation=relation, m=1)
+    num_particles: int = 100_000
+    particles = model.sample(num_particles)
+
+    transforms = ActionAngleTransforms(relation=relation)
+
+    return (particles, transforms)
+
+
 def main() -> None:
-    path = Path(__file__).parent / "../../test_data/frankel_2020_data.npz"
+    data, transforms = _generate_mock()
 
-    data = np.load(path)
-    assert data["type"] == "frankel", f"Data file has wrong type: {data['type']}"
-
-    omegaz: onp.Array1D[np.float64] = data["omegaz"]
-    thetaz: onp.Array1D[np.float64] = data["thetaz"]
+    freq_angle = data.transform(transforms.to_frequency_angle)
+    omegaz = freq_angle.points.omegaz
+    thetaz = freq_angle.points.thetaz
 
     omegaz_bins = np.linspace(20.0, 100.0, 101)
     omegaz_centres = 0.5 * (omegaz_bins[:-1] + omegaz_bins[1:])
@@ -86,7 +105,7 @@ def main() -> None:
     _ = fig.colorbar(sm, cax=cbar_axes, label="Count")
 
     fig.tight_layout()
-    _ = plt.show()
+    fig.savefig("out.png")
     plt.close(fig)
 
 
