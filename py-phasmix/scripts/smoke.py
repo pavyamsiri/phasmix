@@ -10,7 +10,8 @@ from typing import TYPE_CHECKING
 
 import numpy as np
 from matplotlib import pyplot as plt
-from phasmock.recipe import MockRecipe
+from phasmock.models import Alinder, ZVz
+from phasmock.recipe import ModelRecipe
 from rich.console import Console
 from rich.logging import RichHandler
 
@@ -75,31 +76,42 @@ class MockData:
 
 
 def _generate_mock() -> MockData:
-    smoke_recipe = MockRecipe.from_yaml(Path(__name__).parent / "recipes/smoke_recipe.yaml")
+    smoke_recipe = ModelRecipe.from_yaml(Path(__name__).parent / "recipes/smoke_recipe.yaml")
     particles = smoke_recipe.generate()
-    z_samples = particles.x
-    vz_samples = particles.y
+    assert isinstance(particles.points, ZVz)
+    z_samples = particles.points.z
+    vz_samples = particles.points.vz
+    model = smoke_recipe.model
+    assert isinstance(model, Alinder)
+    assert model.point_type == ZVz
 
-    density, _, _ = np.histogram2d(z_samples, vz_samples, bins=(smoke_recipe.x_edges, smoke_recipe.y_edges))
+    num_x_bins: int = 100
+    num_y_bins: int = 100
+    x_edges = np.linspace(-1.2, 1.2, num_x_bins + 1)
+    y_edges = np.linspace(-60.0, 60.0, num_y_bins + 1)
+    x_centres = 0.5 * (x_edges[:-1] + x_edges[1:])
+    y_centres = 0.5 * (y_edges[:-1] + y_edges[1:])
+
+    x_mesh, y_mesh = np.meshgrid(x_centres, y_centres)
+
+    density, _, _ = np.histogram2d(z_samples, vz_samples, bins=(x_edges, y_edges))
     density = density.T
 
-    initial_background = estimate_gaussian_smooth_background_vz_mirrored(
-        z_samples, vz_samples, smoke_recipe.x_edges, smoke_recipe.y_edges
-    )
+    initial_background = estimate_gaussian_smooth_background_vz_mirrored(z_samples, vz_samples, x_edges, y_edges)
 
-    mask = fit.create_sigmoid_mask(1.0, 40.0)(smoke_recipe.x_mesh, smoke_recipe.y_mesh)
+    mask = fit.create_sigmoid_mask(1.0, 40.0)(x_mesh, y_mesh)
 
     log.info("ln likelihood (null) = %f", ln_likelihood(density, initial_background, mask))
     return MockData(
         density=density,
         background=initial_background,
         mask=mask,
-        x_edges=smoke_recipe.x_edges,
-        x_centres=smoke_recipe.x_centres,
-        x_mesh=smoke_recipe.x_mesh,
-        y_edges=smoke_recipe.y_edges,
-        y_centres=smoke_recipe.y_centres,
-        y_mesh=smoke_recipe.y_mesh,
+        x_edges=x_edges,
+        x_centres=x_centres,
+        x_mesh=x_mesh,
+        y_edges=y_edges,
+        y_centres=y_centres,
+        y_mesh=y_mesh,
         x_samples=z_samples,
         y_samples=vz_samples,
     )
