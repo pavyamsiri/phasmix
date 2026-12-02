@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import logging
-from pathlib import Path
 from typing import TYPE_CHECKING
 
 import numpy as np
@@ -15,8 +14,6 @@ from phasmock.models import (
     ActionAngle,
     ActionAngleTransforms,
     Frankel,
-    FrequencyAngle,
-    FrequencyRelation,
     ParticleCatalogue,
     PowerLawRelation,
 )
@@ -28,7 +25,6 @@ from phasmix.fit.frankel import compute_frankel_parameters
 if TYPE_CHECKING:
     from typing import Final
 
-    from optype import numpy as onp
 
 FORMAT: Final[str] = "%(message)s"
 GYR_PER_KPC_KMS: Final[float] = 0.9777922217

@@ -1,0 +1,22 @@
+format: phasmix
+version: 2
+sampler: continuous-v2
+model:
+  type: frankel
+  parameters:
+    amplitude: 0.55
+    time: 2.4
+    offset: 0.4
+    m: 1
+    background:
+      scale: 3.0
+    relation:
+      scale_jz: 3.0
+      scale_omegaz: 1.0
+      exponent: 2.0
+sampling:
+  count: 10000
+  seed: 61023
+  bit_generator: PCG64
+metadata:
+  description: Base mock data model for testing Frankel et al. 2023's zebra stripe method.
