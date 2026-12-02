@@ -14,8 +14,9 @@ from typing import TYPE_CHECKING, Literal
 import numpy as np
 from matplotlib import colors as mplcolors
 from matplotlib import pyplot as plt
-from phasmock.component import AlinderComponent, GaussianComponent
-from phasmock.mock import MockModel
+from phasmock.backgrounds import GaussianComponent, GaussianMixture
+from phasmock.coordinates import ZVz
+from phasmock.models import Alinder, AlinderSpiral
 from scipy import stats
 
 from phasmix.background_estimators import estimate_gaussian_smooth_background_axisymmetric
@@ -42,11 +43,11 @@ type BackgroundMode = Literal["refine", "fixed-estimate", "true"]
 
 @dataclass(frozen=True)
 class BatchElement:
-    """A fitting input and the model components that generated it."""
+    """A fitting input and the true spiral parameters."""
 
     input: FitInput
-    signal: AlinderComponent
-    background: GaussianComponent
+    signal: AlinderSpiral
+    scale_factor: float
 
 
 def _generate_model(
@@ -70,6 +71,7 @@ def _generate_model(
     vz_centres = 0.5 * (vz_edges[:-1] + vz_edges[1:])
 
     z_mesh, vz_mesh = np.meshgrid(z_centres, vz_centres)
+    grid_points = ZVz(z=z_mesh.ravel(), vz=vz_mesh.ravel())
 
     inputs: list[BatchElement] = []
     for sample_index, point in enumerate(samples):
@@ -83,21 +85,22 @@ def _generate_model(
             BG_SCALE_FACTOR_BOUNDS.upper - BG_SCALE_FACTOR_BOUNDS.lower
         )
         variance: float = VARIANCE_BOUNDS.lower + point[7] * (VARIANCE_BOUNDS.upper - VARIANCE_BOUNDS.lower)
-        signal = AlinderComponent(alpha=alpha, b=b, c=c, theta0=theta0, scale_factor=scale_factor, rho=rho, winding=1)
-        bg_comp = GaussianComponent(x_scale=1, y_scale=bg_scale_factor, amplitude=1, variance=variance)
-        model = MockModel(
-            signal=(signal,),
-            background=(bg_comp,),
+        signal = AlinderSpiral(alpha=alpha, b=b, c=c, theta0=theta0, rho=rho, winding=1)
+        # The legacy Gaussian used exp(-r**2 / variance).
+        sigma_z = (variance / 2) ** 0.5
+        smooth_background = GaussianMixture(
+            components=(GaussianComponent(sigma_z=sigma_z, sigma_vz=bg_scale_factor * sigma_z, weight=1),),
         )
-        # phasmock currently does not use an integer argument as a seed.  Pass
-        # a Generator explicitly to get reproducible, independent mocks.
-        particles = model.mock_particles(num_particles, z_edges, vz_edges, rng=np.random.default_rng(sample_index + 1))
-        density, _, _ = np.histogram2d(particles.x, particles.y, bins=(z_edges, vz_edges))
+        model = Alinder.zvz(spiral=signal, background=smooth_background, scale_factor=scale_factor)
+        grid = model.on_grid(z_edges, vz_edges)
+        points = grid.sample(num_particles, rng=sample_index + 1).points
+        density, _, _ = np.histogram2d(points.z, points.vz, bins=(z_edges, vz_edges))
 
         if background_mode == "true":
-            background = particles.background
+            # Equal-area bins share the normalization of the full sampled model.
+            background = smooth_background.density(grid_points).reshape(z_mesh.shape) * (num_particles / grid.density.sum())
         else:
-            background = estimate_gaussian_smooth_background_axisymmetric(particles.x, particles.y, z_edges, vz_edges)
+            background = estimate_gaussian_smooth_background_axisymmetric(points.z, points.vz, z_edges, vz_edges)
 
         inputs.append(
             BatchElement(
@@ -110,7 +113,7 @@ def _generate_model(
                     num_components=1,
                 ),
                 signal=signal,
-                background=bg_comp,
+                scale_factor=scale_factor,
             )
         )
 
@@ -226,7 +229,7 @@ def main(raw_args: Sequence[str]) -> None:
                 true_phases[particle_index, current_index] = _wrap_angle(current_input.signal.model_phase())
                 measured_phases[particle_index, current_index] = _wrap_angle(fitted_component.model_phase())
 
-                true_scale_factors[particle_index, current_index] = current_input.signal.scale_factor
+                true_scale_factors[particle_index, current_index] = current_input.scale_factor
                 measured_scale_factors[particle_index, current_index] = fitted_component.scale_factor
 
             completed[particle_index, batch_offset:batch_end] = True

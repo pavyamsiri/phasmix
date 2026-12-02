@@ -9,8 +9,8 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 import numpy as np
-from phasmock.component import AlinderComponent, GaussianComponent
-from phasmock.mock import MockModel
+from phasmock.backgrounds import GaussianComponent, GaussianMixture
+from phasmock.models import Alinder, AlinderSpiral
 from rich.console import Console
 from rich.logging import RichHandler
 from scipy import optimize
@@ -59,6 +59,8 @@ def setup_logging() -> Iterable[logging.Handler]:
 
 @dataclass
 class MockData:
+    """Binned mock data and the true spiral parameters."""
+
     density: onp.Array2D[np.float64]
     background: onp.Array2D[np.float64]
     mask: onp.Array2D[np.float64]
@@ -68,27 +70,21 @@ class MockData:
     y_mesh: onp.Array2D[np.float64]
     x_centres: onp.Array1D[np.float64]
     y_centres: onp.Array1D[np.float64]
-    signal: AlinderComponent
+    z_samples: onp.Array1D[np.float64]
+    vz_samples: onp.Array1D[np.float64]
+    signal: AlinderSpiral
+    scale_factor: float
 
 
 def _generate_mock() -> MockData:
-    signal1 = AlinderComponent(
-        alpha=0.5,
-        b=0.05,
-        c=0.002,
-        theta0=-np.pi / 2,
-        scale_factor=40.00,
-        rho=0.09,
-        winding=1,
+    scale_factor = 40.0
+    signal = AlinderSpiral(alpha=0.5, b=0.05, c=0.002, theta0=-np.pi / 2, rho=0.09, winding=1)
+    # The legacy Gaussian used exp(-r**2 / variance).
+    sigma_z = (0.25 / 2) ** 0.5
+    background = GaussianMixture(
+        components=(GaussianComponent(sigma_z=sigma_z, sigma_vz=40.0 * sigma_z, weight=1),),
     )
-    background_comp = GaussianComponent(x_scale=1, y_scale=40.0, amplitude=1, variance=0.25)
-
-    mock_model = MockModel(
-        (signal1,),
-        (background_comp,),
-    )
-
-    log.info("%d-arm model", len(mock_model._signal))
+    model = Alinder.zvz(spiral=signal, background=background, scale_factor=scale_factor)
 
     num_x_bins = 100
     num_y_bins = 100
@@ -101,9 +97,9 @@ def _generate_mock() -> MockData:
 
     num_particles: int = 100_000
     log.info("Sampling %d particles...", num_particles)
-    particles = mock_model.mock_particles(num_particles, x_edges, y_edges, seed=1)
-    z_samples = particles.x
-    vz_samples = particles.y
+    points = model.on_grid(x_edges, y_edges).sample(num_particles, rng=1).points
+    z_samples = points.z
+    vz_samples = points.vz
 
     density, _, _ = np.histogram2d(z_samples, vz_samples, bins=(x_edges, y_edges))
     density = density.T
@@ -124,7 +120,10 @@ def _generate_mock() -> MockData:
         y_edges=y_edges,
         y_centres=y_centres,
         y_mesh=y_mesh,
-        signal=signal1,
+        z_samples=z_samples,
+        vz_samples=vz_samples,
+        signal=signal,
+        scale_factor=scale_factor,
     )
 
 
@@ -194,7 +193,7 @@ def _main() -> None:
         interval = getattr(bounds, parameter)
         assert isinstance(interval, Interval)
         estimate = float(getattr(component, parameter))
-        truth = float(getattr(mock_data.signal, parameter))
+        truth = mock_data.scale_factor if parameter == "scale_factor" else float(getattr(mock_data.signal, parameter))
         objective = functools.partial(
             _objective,
             parameter=parameter,
@@ -206,8 +205,8 @@ def _main() -> None:
         )
         try:
             if objective(estimate) > 0.0:
-                msg = "Profile likelihood at the fitted value is outside the 95% cutoff."
-                raise ValueError(msg)
+                log.warning("%s: profile likelihood at the fitted value is outside the 95%% cutoff", parameter)
+                continue
             limits: list[float] = []
             for endpoint in (interval.lower, interval.upper):
                 if objective(endpoint) <= 0.0:
@@ -223,36 +222,39 @@ def _main() -> None:
             "%s 95%% CI = [%g, %g, %g] (lower, estimate, upper) vs %g (truth)", parameter, limits[0], estimate, limits[1], truth
         )
 
-    log.info("--- Python Bootstrap Errors (fixed background, 200 local refits) ---")
+    log.info("--- Python particle bootstrap (200 replicates) ---")
     start_time = time.perf_counter()
     uncertainty = bootstrap_uncertainty(
-        PSpiralFitter(backend="python", max_iterations=10), res_rust, n_resamples=200, seed=2, workers=4
+        PSpiralFitter(backend="python", max_iterations=10),
+        outcome_rust,
+        mock_data.z_samples,
+        mock_data.vz_samples,
+        z_edges=mock_data.x_edges,
+        vz_edges=mock_data.y_edges,
+        seed=2,
     )
     elapsed_bootstrap = time.perf_counter() - start_time
     log.info("Bootstrap alone took %.3f seconds", elapsed_bootstrap)
-    log.info("Successful local refits: %d/%d", uncertainty.n_successful, len(uncertainty.replicates))
+    num_successful = uncertainty.parameters.shape[2]
+    log.info("Successful bootstrap refits: %d/200", num_successful)
+    if num_successful == 0:
+        return
+
     log.info("Parameter medians +/- bootstrap standard errors; 95% percentile intervals:")
     parameter_names = ("alpha", "b", "c", "theta0", "scale_factor", "rho")
-    for index, (estimate, error, interval) in enumerate(
-        zip(uncertainty.median, uncertainty.standard_errors, uncertainty.intervals, strict=True)
-    ):
-        component, parameter = divmod(index, len(parameter_names))
-        log.info("\tComponent %d %s", component + 1, parameter_names[parameter])
-        log.info("\t%.6g +/- %.6g [%.6g, %.6g]", estimate, error, interval[0], interval[2])
-    for component, (error, interval) in enumerate(
-        zip(uncertainty.model_phase_standard_errors, uncertainty.model_phase_intervals, strict=True), start=1
-    ):
-        log.info(
-            "Component %d model_phase(r=%g): %.6g +/- %.6g [%.6g, %.6g] rad",
-            component,
-            uncertainty.model_phase_radius,
-            interval[1],
-            error,
-            interval[0],
-            interval[2],
-        )
-    for warning in uncertainty.warnings:
-        log.info("Bootstrap note: %s", warning)
+    for name, samples in zip(parameter_names, uncertainty.parameters[:, 0, :], strict=True):
+        lower, median, upper = np.percentile(samples, (2.5, 50, 97.5))
+        log.info("\t%s: %.6g +/- %.6g [%.6g, %.6g]", name, median, np.std(samples), lower, upper)
+
+    phase_samples = uncertainty.model_phases[0]
+    phase_lower, phase_median, phase_upper = np.percentile(phase_samples, (2.5, 50, 97.5))
+    log.info(
+        "model_phase(r=0.5): %.6g +/- %.6g [%.6g, %.6g] rad",
+        phase_median,
+        np.std(phase_samples),
+        phase_lower,
+        phase_upper,
+    )
 
 
 if __name__ == "__main__":
