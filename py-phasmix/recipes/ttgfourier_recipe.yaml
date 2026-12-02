@@ -1,0 +1,24 @@
+format: phasmix
+version: 2
+sampler: continuous-v2
+model:
+  type: alinder-z-vz
+  parameters:
+    spiral:
+      alpha: 0.3
+      b: 0.05
+      c: 0.0
+      theta0: 0.0
+      rho: 0.02
+    background:
+      - weight: 1.0
+        sigma_z: 0.5
+        sigma_vz: 25.0
+    scale_factor: 50.0
+sampling:
+  count: 100000
+  seed: 7839
+  bit_generator: PCG64
+metadata:
+  description: Base mock data model for testing Tepper-Garcia et al. 2025's Fourier method.
+

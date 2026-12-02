@@ -23,7 +23,7 @@ max_radial_mode: Final[int] = 3
 
 @pytest.mark.parametrize("alpha", [0, 1])
 def test_tavbfe_snapshot(ndarrays_regression: NDArraysRegressionFixture, alpha: Literal[0, 1]) -> None:
-    """Compare BFE coefficients and mode strengths against a baseline for each alpha."""
+    """Compare BFE coefficients and mode strengths against a baseline."""
     recipe = ModelRecipe.from_yaml(Path(__file__).parent.parent / "recipes/tavbfe_recipe.yaml")
     particles = recipe.generate()
     assert isinstance(particles.points, ActionAngle)
